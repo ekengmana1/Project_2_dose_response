@@ -52,22 +52,27 @@ the RMSE cutoff and GDSC's own published AUC are all on this scale.
 
 ### Which `DRUG_ID` per compound
 
-GDSC2 lists some compounds more than once, at different screening sites or dose ranges, and the
-duplicates are not interchangeable.
+`screened_compounds_rel_8.5.csv` is a catalogue of every compound Sanger has screened across
+**both** GDSC1 and GDSC2, so some compounds appear more than once, at different screening sites
+or dose ranges. An entry being listed there does not mean it was screened in GDSC2.
 
 | Compound | Chosen | Also in the compound list | Why |
 | --- | --- | --- | --- |
 | Dabrafenib | 1373 | — | only ID |
-| Lapatinib | 1558 (Sanger) | 119 (MGH) | **forced:** 119 has no GDSC2 fits at all |
-| Cisplatin | 1005 | 1496 | **forced:** 1496 has no GDSC2 fits at all |
+| Lapatinib | 1558 (Sanger) | 119 (MGH) | **forced:** 119 is not in GDSC2 — no raw wells, no fits |
+| Cisplatin | 1005 | 1496 | **forced:** 1496 is not in GDSC2 — no raw wells, no fits |
 | Nutlin-3a | 1047 (listed as "Nutlin-3a (-)") | — | only ID; the (-) enantiomer is the active one |
 | Docetaxel | 1007 | 1819 | **a real choice:** 967 cell lines vs 670, and a wider range (1.2e-5–0.0125 µM vs 0.003–3 µM) |
 
-Only docetaxel was a genuine judgment call; it went to 1007 for coverage, since more cell lines
-means more power in the stage-5 comparisons. The other two "alternatives" appear in
-`screened_compounds_rel_8.5.csv` but have no rows in the GDSC2 fitted file, so choosing them would
-have thrown away the validation set. Worth knowing when reading the compound list: being listed
-there does not mean being screened in GDSC2.
+**This costs no data.** All five compounds are fitted in full, cisplatin and lapatinib included:
+cisplatin 1005 covers 760 cell lines (54,600 wells) and lapatinib 1558 covers 966 (28,791 wells),
+which is every cell line GDSC2 screened them on. IDs 119 and 1496 are GDSC1-era catalogue entries:
+they have **zero rows in the GDSC2 raw file as well as zero fitted curves**, so there is nothing
+to fit from and nothing to validate against. They are listed here only to record that the
+duplicate names in the compound file were checked rather than ignored.
+
+Only docetaxel was a genuine judgment call, and there both IDs are real GDSC2 screens. It went to
+1007 for coverage, since more cell lines means more power in the stage-5 comparisons.
 
 Note the dose scale: docetaxel is tested around 10 nM and the others around 1–10 µM, roughly a
 1,000-fold difference. **AUC must never be compared across drugs without recomputing on a shared
