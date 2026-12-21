@@ -52,30 +52,31 @@ the RMSE cutoff and GDSC's own published AUC are all on this scale.
 
 ### Which `DRUG_ID` per compound
 
-`screened_compounds_rel_8.5.csv` is a catalogue of every compound Sanger has screened across
-**both** GDSC1 and GDSC2, so some compounds appear more than once, at different screening sites
-or dose ranges. An entry being listed there does not mean it was screened in GDSC2.
+Every compound is identified by its `DRUG_ID` in the GDSC2 raw and fitted files.
 
-| Compound | Chosen | Also in the compound list | Why |
-| --- | --- | --- | --- |
-| Dabrafenib | 1373 | — | only ID |
-| Lapatinib | 1558 (Sanger) | 119 (MGH) | **forced:** 119 is not in GDSC2 — no raw wells, no fits |
-| Cisplatin | 1005 | 1496 | **forced:** 1496 is not in GDSC2 — no raw wells, no fits |
-| Nutlin-3a | 1047 (listed as "Nutlin-3a (-)") | — | only ID; the (-) enantiomer is the active one |
-| Docetaxel | 1007 | 1819 | **a real choice:** 967 cell lines vs 670, and a wider range (1.2e-5–0.0125 µM vs 0.003–3 µM) |
+| Compound | GDSC2 `DRUG_ID` | Cell lines (raw data) |
+| --- | --- | --- |
+| Dabrafenib | 1373 | 958 |
+| Lapatinib | 1558 | 966 |
+| Cisplatin | 1005 | 760 |
+| Nutlin-3a | 1047 (listed as "Nutlin-3a (-)") | 968 |
+| Docetaxel | 1007 | 967 |
+| Docetaxel (1819) | 1819 | 717 |
 
-**This costs no data.** All five compounds are fitted in full, cisplatin and lapatinib included:
-cisplatin 1005 covers 760 cell lines (54,600 wells) and lapatinib 1558 covers 966 (28,791 wells),
-which is every cell line GDSC2 screened them on. IDs 119 and 1496 are GDSC1-era catalogue entries:
-they have **zero rows in the GDSC2 raw file as well as zero fitted curves**, so there is nothing
-to fit from and nothing to validate against. They are listed here only to record that the
-duplicate names in the compound file were checked rather than ignored.
+GDSC2 screened docetaxel twice, so it has two rows: five drugs, six sets of curves.
 
-Only docetaxel was a genuine judgment call, and there both IDs are real GDSC2 screens. It went to
-1007 for coverage, since more cell lines means more power in the stage-5 comparisons.
+- **Chosen:** keep both screens, fitted and reported separately. 1007 stays the main docetaxel
+  screen, under the name `Docetaxel`; the second is named `Docetaxel (1819)`.
+- **Why 1007 is the main one:** it covers more cell lines (967 vs 717) with more wells per line
+  (median 28 vs 7). Sanger published fits for 670 of the 717 lines in 1819, so only those can be
+  validated in stage 4.
+- **Why never pooled:** the dose ranges barely overlap (1.2e-5–0.0125 µM vs 0.003–3 µM) and the two
+  screens share no plates.
+- **What the second screen adds:** 716 cell lines are in both, so the two can be compared line by
+  line. They are the same drug, so they must not be counted as two drugs in the stage-5 tests.
 
-Note the dose scale: docetaxel is tested around 10 nM and the others around 1–10 µM, roughly a
-1,000-fold difference. **AUC must never be compared across drugs without recomputing on a shared
+Note the dose scale: the main docetaxel screen tops out near 10 nM and everything else at
+3–10 µM, a difference of up to about 1,000-fold. **AUC must never be compared across drugs without recomputing on a shared
 range** — see [Open questions](#open-questions-for-later-stages).
 
 ### Only `L<n>-D<k>-S` tags count as drug wells
@@ -94,13 +95,13 @@ double-counts.
 
 ### DuckDB over the 2 GB file, once, to per-drug Parquet
 
-- **Chosen:** one `read_csv` scan in DuckDB writing six Parquet files (five drugs plus controls).
+- **Chosen:** one `read_csv` scan in DuckDB writing seven Parquet files (six curve sets plus controls).
 - **Alternative:** polars `scan_csv`, or chunked pandas.
 - **Why:** DuckDB does the whole thing in SQL with explicit column types and a regex filter, and
   the typed read catches a changed column name loudly. The real decision is the shape, not the
   tool: filter once, commit nothing, and let every later step read small files. Re-running the
   analysis never touches the 2 GB file again.
-- **Controls are restricted to plates that actually carry one of the five drugs**, which is what
+- **Controls are restricted to plates that actually carry one of the selected drugs**, which is what
   keeps `controls.parquet` at 2 MB instead of a large fraction of the raw file.
 
 ### Genotypes from cBioPortal CCLE, with "not profiled" kept distinct from "wild type"
@@ -132,7 +133,8 @@ loudly instead of producing a quietly short file.
 
 Evidence in this section comes from `scripts/compare_fit_choices.py`, which fits a fixed random
 sample of 600 real curves across all five drugs and prints the per-drug tables quoted below. It
-is seeded, so the numbers here can be re-checked with one command.
+is seeded, so the numbers here can be re-checked with one command. The sample uses docetaxel 1007
+only; the second screen (1819) was added later and is not part of this evidence.
 
 ### Normalise per plate, against median controls
 
@@ -143,7 +145,7 @@ viability = (I_well - median I_B) / (median I_NC-1 - median I_B)
 - **Chosen:** per-plate, median of controls.
 - **Alternatives:** a global normalisation; a trimmed mean; the control mean.
 - **Why per plate:** raw intensity scale drifts between plates and scan dates. The DMSO median
-  across the 7,114 plates used here runs from about 7,900 to 295,000 — a 37-fold spread. Any
+  across the 8,004 plates used here runs from about 7,900 to 295,000 — a 37-fold spread. Any
   global normalisation would turn that drift into fake biology.
 - **Why the median:** plates carry about 126 DMSO wells and exactly 28 blanks, so the median is
   cheap, needs no trim fraction chosen by hand, and one dead or contaminated well cannot move a
@@ -161,7 +163,7 @@ viability = (I_well - median I_B) / (median I_NC-1 - median I_B)
 ### Plate QC: DMSO CV ≤ 20% and DMSO ≥ 5 × blank
 
 - **Chosen:** GDSC's own style of cutoff, applied per plate, with the count of dropped plates logged.
-- **Measured: 0 of 7,114 plates fail.** Reported here deliberately rather than quietly dropped.
+- **Measured: 0 of 8,004 plates fail.** Reported here deliberately rather than quietly dropped.
   The published raw release has evidently already been cleaned, so on this dataset the rule is a
   **guard, not an active filter** — it earns its place by failing loudly if the toolkit is pointed
   at a dirtier screen, which is the point of shipping it in a reusable package.
@@ -295,8 +297,9 @@ intended behaviour rather than a surprise.
 
 Recorded here so they are decided deliberately rather than by default.
 
-- **AUC on a shared dose range.** Docetaxel's range sits about 1,000-fold below the other four, so
-  raw AUC is not comparable across drugs. The stage-5 drug-vs-drug comparison needs either a
+- **AUC on a shared dose range.** The main docetaxel screen's range sits up to about 1,000-fold
+  below the others, so raw AUC is not comparable across drugs, nor between the two docetaxel
+  screens. The stage-5 drug-vs-drug comparison needs either a
   recomputed common range or an explicit restriction to within-drug comparisons.
 - **Absolute vs relative IC50.** With 3PL chosen for most curves and bottom often above 0.5, the
   absolute IC50 frequently does not exist. It must be stored as censored ("> max dose"), not as a

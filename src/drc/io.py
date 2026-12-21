@@ -15,12 +15,14 @@ import pandas as pd
 RAW_FILE = "GDSC2_public_raw_data_27Oct23.csv"
 FITTED_FILE = "GDSC2_fitted_dose_response_27Oct23.csv"
 
-# Drug name -> GDSC2 DRUG_ID. Docetaxel also exists as 1819 (top dose 3 uM); see DECISIONS.md.
+# Curve-set name -> GDSC2 DRUG_ID. GDSC2 screened docetaxel twice, over different dose ranges, so
+# the second screen (1819) is a separate entry and is never pooled with 1007; see DECISIONS.md.
 DRUGS = {
     "Dabrafenib": 1373,
     "Lapatinib": 1558,
     "Nutlin-3a": 1047,
     "Docetaxel": 1007,
+    "Docetaxel (1819)": 1819,
     "Cisplatin": 1005,
 }
 

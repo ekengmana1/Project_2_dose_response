@@ -22,6 +22,8 @@ from drc.normalize import normalize
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = 0
+# The numbers in DECISIONS.md were measured before the second docetaxel screen was added.
+DRUGS = {name: i for name, i in io.DRUGS.items() if name != "Docetaxel (1819)"}
 
 
 def one(job):
@@ -35,7 +37,7 @@ def one(job):
 
 def main(n_curves: int = 600) -> None:
     interim = ROOT / "data" / "interim"
-    wells = normalize(io.load_wells(interim), io.load_controls(interim))
+    wells = normalize(io.load_wells(interim, DRUGS), io.load_controls(interim))
     groups = list(wells.groupby(["drug", "cell_line"]))
     picks = np.random.default_rng(SEED).choice(len(groups), min(n_curves, len(groups)), False)
     jobs = [

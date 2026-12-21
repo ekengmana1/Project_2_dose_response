@@ -1,4 +1,4 @@
-"""Filter the raw file to the five drugs and write the data summary table."""
+"""Filter the raw file to the drugs in io.DRUGS and write the data summary table."""
 
 from pathlib import Path
 
