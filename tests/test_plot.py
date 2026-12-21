@@ -82,3 +82,14 @@ def test_save_writes_png_and_svg(fits, tmp_path):
     paths = plot.save(plot.qc_flags(fits), "qc", tmp_path / "figures")
     assert [p.name for p in paths] == ["qc.png", "qc.svg"]
     assert all(p.stat().st_size > 1000 for p in paths)
+
+
+def test_compare_screens_pairs_shared_cell_lines_only(fits):
+    """The paired panels must use the intersection, not whatever each screen happens to hold."""
+    trimmed = fits[~((fits.drug == "High-dose drug") & (fits.cell_line == "L00"))]
+    fig = plot.compare_screens(trimmed, "Low-dose drug", "High-dose drug")
+    strip, ic50, auc = fig.axes
+    assert [t.get_text() for t in strip.get_yticklabels()] == ["Low-dose drug", "High-dose drug"]
+    assert sum(len(c.get_offsets()) for c in ic50.collections) == 29  # 30 lines, 1 dropped
+    assert "Spearman" in ic50.texts[0].get_text()
+    assert auc.get_xlim() == auc.get_ylim()  # identity line only means anything on equal axes

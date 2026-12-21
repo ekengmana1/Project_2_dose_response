@@ -26,6 +26,11 @@ DRUGS = {
     "Cisplatin": 1005,
 }
 
+# Curve sets that are fitted and stored, but kept out of the headline figures and the drug-level
+# statistics: a second screen of a drug that is already represented. Keeping the rows and leaving
+# them out of the summaries are different decisions, and only the second one is made here.
+SECONDARY_SCREENS = ("Docetaxel (1819)",)
+
 WELL_COLUMNS = {
     "BARCODE": "plate",
     "CELL_LINE_NAME": "cell_line",
@@ -37,6 +42,11 @@ WELL_COLUMNS = {
     "CONC": "conc_um",
     "INTENSITY": "intensity",
 }
+
+
+def main_screens(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop the secondary screens from a wells or fits table, leaving one screen per drug."""
+    return df[~df.drug.isin(SECONDARY_SCREENS)].copy()
 
 
 def slug(drug: str) -> str:

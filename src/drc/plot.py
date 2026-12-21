@@ -286,3 +286,78 @@ def qc_flags(fits: pd.DataFrame, ax=None):
     ax.set_title("Fit-quality flags per drug")
     ax.legend(loc="lower right")
     return ax.figure
+
+
+def compare_screens(fits: pd.DataFrame, a: str, b: str, metric_lims=(0, 1.1)):
+    """Two screens of the same drug, side by side: dose ranges, IC50 and AUC on shared lines.
+
+    This is the evidence behind using one screen per drug rather than pooling or reporting both.
+    Each panel is a different way of asking whether the two screens measure the same quantity:
+    where their doses sit, whether their IC50s agree on the cell lines they share, and whether
+    AUC - the more stable metric - survives the change of dose range.
+    """
+    use_style()
+    fig, axes = plt.subplots(1, 3, figsize=(14.5, 5.0),
+                             gridspec_kw={"width_ratios": [1.25, 1, 1], "wspace": 0.3})
+    fig.subplots_adjust(top=0.78, bottom=0.12)
+    rng = np.random.default_rng(0)
+    pair = {name: fits[fits.drug == name].set_index("cell_line") for name in (a, b)}
+    shared = pair[a].index.intersection(pair[b].index)
+    A, B = pair[a].loc[shared], pair[b].loc[shared]
+
+    # 1. the tested doses, and the sliver where they overlap
+    doses = axes[0]
+    for i, name in enumerate((a, b)):
+        d = pair[name]
+        lo, hi = d.min_dose.median(), d.max_dose.median()
+        _dose_band(doses, lo, hi, horizontal=True, row=i)
+        y = i + rng.uniform(-0.2, 0.2, len(d))
+        inside = ~d.ic50_extrapolated.to_numpy()
+        for mask, color in ((inside, MEASURED), (~inside, CENSORED)):
+            doses.scatter(d.log_ec50[mask], y[mask], s=7, c=color, alpha=0.45, lw=0, zorder=3)
+        doses.text(lo, i - 0.3, f" {10**lo:.3g}–{10**hi:.3g} µM, n={len(d)}", color=INK_MUTED,
+                   fontsize=8, va="top", zorder=4)
+    overlap = (max(pair[a].min_dose.median(), pair[b].min_dose.median()),
+               min(pair[a].max_dose.median(), pair[b].max_dose.median()))
+    doses.axvspan(*overlap, color=SERIES[1], alpha=0.16, zorder=1, lw=0)
+    doses.annotate(f"doses both screens tested\n({overlap[1] - overlap[0]:.1f} log units)",
+                   (np.mean(overlap), 1.55), ha="center", va="top", fontsize=8, color=SERIES[1],
+                   zorder=5)
+    doses.set_yticks([0, 1], [a, b])
+    doses.set_ylim(1.9, -0.6)
+    doses.set_xlabel("relative IC50 (log10 µM)")
+    doses.set_title("The two screens barely share a dose")
+    doses.grid(axis="y", visible=False)
+
+    # 2 and 3. the same cell lines, metric against metric
+    both_usable = (A.usable_ic50 & B.usable_ic50).to_numpy()
+    for ax, col, title, lims in (
+        (axes[1], "log_ec50", "Relative IC50", None),
+        (axes[2], "auc", "AUC", metric_lims),
+    ):
+        x, y = A[col].to_numpy(), B[col].to_numpy()
+        finite = np.isfinite(x) & np.isfinite(y)
+        lims = lims or (np.nanmin([x, y]) - 0.3, np.nanmax([x, y]) + 0.3)
+        ax.plot(lims, lims, color=INK_MUTED, lw=1, ls=(0, (4, 3)), zorder=2)
+        for mask, color, label in (
+            (both_usable & finite, MEASURED, "usable in both screens"),
+            (~both_usable & finite, CENSORED, "flagged in at least one"),
+        ):
+            ax.scatter(x[mask], y[mask], s=9, c=color, alpha=0.55, lw=0, label=label, zorder=3)
+        rho = pd.Series(x[finite]).corr(pd.Series(y[finite]), method="spearman")
+        rho_usable = pd.Series(x[both_usable]).corr(
+            pd.Series(y[both_usable]), method="spearman"
+        )
+        ax.text(0.04, 0.96, f"Spearman r = {rho:.2f}\nusable only: {rho_usable:.2f}",
+                transform=ax.transAxes, va="top", fontsize=9, color=INK)
+        ax.set_xlim(*lims)
+        ax.set_ylim(*lims)
+        ax.set_aspect("equal")
+        ax.set_xlabel(f"{a}")
+        ax.set_ylabel(f"{b}")
+        ax.set_title(f"{title}, {len(shared)} shared cell lines")
+    axes[1].legend(loc="lower right")
+    # No tight_layout here: the two square panels fix their own aspect, which it cannot honour.
+    fig.suptitle(f"{a} against {b}: the same drug, screened twice", x=0.005, y=0.99, ha="left",
+                 va="top", fontsize=13, fontweight="bold")
+    return fig

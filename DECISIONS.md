@@ -74,6 +74,10 @@ GDSC2 screened docetaxel twice, so it has two rows: five drugs, six sets of curv
   screens share no plates.
 - **What the second screen adds:** 716 cell lines are in both, so the two can be compared line by
   line. They are the same drug, so they must not be counted as two drugs in the stage-5 tests.
+- **Amended in stage 3:** 1819 is fitted and kept in `fits.parquet`, but it is left out of the
+  headline figures and the drug-level summaries. `io.main_screens()` is the one filter that does
+  this, and `results/figures/supp_docetaxel_screens.png` is the evidence for it. Keeping the rows
+  and reporting them are separate decisions; only the second one changed.
 
 Note the dose scale: the main docetaxel screen tops out near 10 nM and everything else at
 3–10 µM, a difference of up to about 1,000-fold. **AUC must never be compared across drugs without recomputing on a shared
@@ -406,8 +410,9 @@ re-fitted, clipped or dropped because of a flag.
 
 ### Figures: the tested dose range is drawn on every IC50 plot
 
-`src/drc/plot.py` holds the house style and four figures (PNG and SVG in `results/figures/`).
-Three of them are about IC50 and they answer three different questions.
+`src/drc/plot.py` holds the house style and five figures (PNG and SVG in `results/figures/`).
+Three of the four headline figures are about IC50 and they answer three different questions; the
+fifth is supplementary.
 
 | Figure | Question |
 | --- | --- |
@@ -415,6 +420,32 @@ Three of them are about IC50 and they answer three different questions.
 | `ic50_waterfall` | Which cell lines are sensitive, and from which rank onwards is the answer extrapolated? |
 | `ic50_vs_auc` | Do the two metrics agree, and where does the IC50 stop carrying information? |
 | `qc_flags` | How often does each flag fire, per drug? |
+| `supp_docetaxel_screens` | Supplementary: do GDSC2's two docetaxel screens measure the same thing? |
+
+### One screen per drug in the figures, with the second one shown separately
+
+The four headline figures run on `io.main_screens(fits)`: docetaxel appears once, as screen 1007.
+
+- **Chosen:** report 1007; keep 1819 fitted in the table and give it one supplementary figure.
+- **Alternatives:** show both as if they were two drugs (what stage 1 left in place), pool them,
+  or drop 1819 entirely.
+- **Why not show both:** a reader scanning the IC50 figures would compare six rows and read
+  docetaxel's two as two compounds. They are one compound measured twice, so the panel would
+  overweight it and invite a comparison that the dose ranges do not support.
+- **Why not pool:** the screens share only **0.6 of a log unit** of dose (1007 runs
+  1.2e-5–0.0125 µM, 1819 runs 0.003–3 µM). Pooling would fit one curve to two experiments that
+  overlap at one or two dilution steps.
+- **Why 1007 and not 1819:** 967 cell lines against 717, a median of 28 wells per curve against 7,
+  and **73% of curves usable against 43%** — 46% of the 1819 curves carry an extrapolated IC50
+  because its dose range sits above where this drug acts on most lines.
+- **Why 1819 stays in the table:** it is a genuine second measurement of 716 shared lines, which
+  is exactly what stage 4 needs to put a floor under "how much should two estimates of the same
+  thing differ?". Deleting it would throw away the only repeat experiment in the dataset.
+- **Measured, on the 716 shared lines** (the supplementary figure): Spearman r = **0.43** on
+  relative IC50 and **0.68** on AUC, falling to 0.26 and 0.64 among curves that are usable in
+  both. The median AUC differs by 0.37. The same drug, the same cell lines, a different dose
+  window, and the numbers do not transfer — which is the general warning about AUC and dose range
+  made concrete, and the reason the two screens are never averaged or compared head to head.
 
 - **Every IC50 axis carries the tested dose range as a shaded band**, drawn per drug — the bands
   differ by three orders of magnitude, so a band spanning the whole axis would claim doses a drug

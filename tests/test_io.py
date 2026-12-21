@@ -137,3 +137,10 @@ def test_tissue_annotation_is_keyed_by_integer_cosmic_id(tmp_path):
     assert list(out.columns) == ["cosmic_id", "tissue"]
     assert out.cosmic_id.dtype == "int64", "a float key would never join to the wells table"
     assert out.cosmic_id.tolist() == [906794, 753531], "rows without a COSMIC id are dropped"
+
+
+def test_main_screens_drops_the_secondary_screen():
+    """Secondary screens stay in the fits table and out of the headline figures."""
+    table = pd.DataFrame({"drug": ["Docetaxel", "Docetaxel (1819)", "Cisplatin"], "x": [1, 2, 3]})
+    assert io.main_screens(table).drug.tolist() == ["Docetaxel", "Cisplatin"]
+    assert "Docetaxel (1819)" in io.DRUGS  # still fitted, still in fits.parquet
