@@ -291,6 +291,144 @@ intended behaviour rather than a surprise.
   parameters-plus-slack is not a fit worth reporting. Raising rather than returning a sentinel
   keeps the failure visible; `fit_many` (stage 3) will catch it per curve and record the reason.
 
+## Stage 3: metrics, QC and scale
+
+Evidence in this section is the full run: `scripts/run_fits.py` fits all 5,336 curves (six curve
+sets, every cell line) in about 8 seconds and writes `results/tables/fits.parquet`,
+`results/tables/qc_summary.csv` and the figures below. Every number quoted here comes from that
+table.
+
+### One row per curve, including the ones that failed
+
+`fit_many()` returns a row for every (drug, cell line) group it was given. A curve that raises
+gets `converged = False` and the exception text in `error`, never a missing row.
+
+- **Why:** a table whose row count depends on success quietly turns a fitting failure into a
+  missing cell line, and missing data that looks like absent data is how a bias gets published.
+  The row count of `fits.parquet` is the curve count, and `fits.parquet` is what project 5 reads.
+- **Measured:** 0 curves raised, and 5 of 5,336 (0.1%) failed to converge, spread across four
+  drugs. The failures are not systematic.
+- Fits run in a process pool above 32 curves, serially below it, because the pool costs more to
+  start than a handful of 3 ms fits.
+
+### Two IC50s, reported side by side, never merged
+
+| Column | What it is | When it exists |
+| --- | --- | --- |
+| `log_ec50` | relative IC50: the inflection point, halfway between top and bottom | always |
+| `log_ic50_abs` + `ic50_status` | absolute IC50: where the curve crosses 50% viability | only when the curve gets there |
+
+- **Why both:** the relative IC50 is what GDSC publishes as `LN_IC50` and so is what stage 4 must
+  compare against; the absolute IC50 is what a biologist means by "the IC50" and is the one that
+  usually does not exist. Reporting one of them as "the IC50" would make the project either
+  incomparable or wrong.
+- **`ic50_status` is a four-way outcome**, not a boolean: `measured`, `above_max`, `below_min`,
+  `not_reached` (bottom stays above 0.5, so there is no crossing at any dose). `not_reached`
+  stores NaN, because there is no number to censor; `above_max` and `below_min` keep the
+  extrapolated value **and** the label, so a user can see where the curve would have crossed
+  without being able to mistake it for a measurement.
+- **Measured:** only 33% of curves cross 50% inside the tested doses. For dabrafenib it is 6%,
+  with 87% never reaching 50% at all — exactly what a V600-selective inhibitor should look like
+  on a panel that is mostly BRAF wild type. **An IC50-only analysis would have thrown away or
+  invented two thirds of this dataset**, which is the argument for AUC in one sentence.
+
+### AUC is analytic, and taken over each curve's own tested range
+
+`metrics.auc()` integrates the fitted Hill curve in closed form (`logaddexp`, so a steep slope at
+an extreme dose cannot overflow) and divides by the log-dose range, giving mean fitted viability:
+0 is a complete kill, 1 is no response.
+
+- **Alternative:** trapezoid over the dose means, which is what many screens report.
+- **Why the fitted curve:** the trapezoid inherits every noisy well and is undefined where a dose
+  is missing; the integral of the fit is exact, costs nothing, and is the same quantity the
+  bootstrap in stage 4 can resample.
+- **Why "divided by the range":** it keeps AUC on the viability scale, so 0.9 means "the average
+  well was at 90% viability", which is a sentence a reader can check against the plot.
+- **Tested against numeric integration** to 1e-3 on three curve shapes (`tests/test_metrics.py`).
+- **The range is each curve's own**, so AUC is comparable within a drug and not across drugs. The
+  main docetaxel screen's doses sit about 1,000-fold below the others; its AUC of 0.87 and
+  nutlin-3a's 0.99 are not two measurements of the same thing. Stage 5 either recomputes on a
+  shared range or stays within a drug.
+
+### Emax is the fitted curve at the top dose, not `1 - bottom`
+
+The plan offered both. `bottom` is an extrapolated plateau that most of these curves never reach,
+so `1 - bottom` would report an effect at a dose nobody applied. The viability at the highest
+tested dose is a quantity the screen actually measured.
+
+### Flags describe, they never act
+
+`qc.add_flags()` adds the six flags to the table and changes no fitted value. Nothing is
+re-fitted, clipped or dropped because of a flag.
+
+- **Why:** the thresholds are judgment calls, and a threshold that silently deletes rows is a
+  judgment call nobody downstream can see or revisit. Keeping the reasons in the table lets stage
+  4 ask whether disagreement with Sanger falls on flagged curves — a prediction it can test only
+  if the flagged curves are still there.
+- `usable_ic50` is the one convenience column: converged, RMSE in range, slope identified, IC50
+  inside the tested doses, CI not too wide. **39% of curves qualify**; the figures draw the rest
+  in grey rather than hiding them.
+
+| Flag | Rule | Share | Note |
+| --- | --- | --- | --- |
+| `no_converge` | optimiser failed or hit its iteration cap | 0.1% | |
+| `high_rmse` | RMSE > 0.3 (GDSC's cutoff) | 1 curve of 5,336 | median RMSE is 0.09, the 99th percentile 0.2 — like the plate QC in stage 2, this is a guard, not an active filter |
+| `ic50_extrapolated` | either IC50 outside the tested doses | 12–46% | see below |
+| `slope_at_bound` | h within 5% of [0.1, 10] | 18–72% | predicted in stage 2: a flat curve has no identifiable slope |
+| `wide_ci` | IC50 95% CI spans > 2 log units | not yet measured | needs the stage-4 bootstrap; an unknown width leaves the flag false, and the figure says so rather than showing an empty row |
+| `non_monotone` | viability at the top dose more than 0.2 above the curve's minimum | 0.2–20% | |
+
+### `ic50_extrapolated` covers both IC50s
+
+- **Chosen:** flag the curve if the relative IC50 falls outside the tested doses **or** the
+  absolute IC50 is censored at a limit.
+- **Why not the absolute one alone:** the stage-2 bounds let log EC50 run 2 log units past the
+  tested range, so a flat curve can carry a relative IC50 that was never bracketed by a dose while
+  its absolute IC50 reads `not_reached` and nothing is censored. 16% of all curves are in exactly
+  that position — reported as a number, never measured. They are the curves stage 4 expects to
+  disagree with Sanger most.
+- **Censoring runs both ways.** Six dabrafenib lines and 15% of the second docetaxel screen cross
+  50% *below* the lowest dose tested. A rule that only looked upwards would call the most potent
+  curves in the dataset measurements.
+
+### `non_monotone`: the rise is measured at the top dose only
+
+- **Chosen:** mean viability at the highest dose, minus the curve's lowest dose mean, above 0.2.
+- **Alternative:** the largest rise anywhere after the minimum, which is the more literal reading
+  of "viability rises at high dose".
+- **Measured:** the "anywhere" rule flags 15.7% of curves, the top-dose rule 7.7%, and the extra
+  curves are overwhelmingly flat ones — nutlin-3a's flat curves go from 38% flagged to 6%. With
+  about three wells per dose, a noise bump in the middle of a flat curve clears 0.2 routinely;
+  calling that hormesis would bury the real artefacts in noise.
+- What survives is specific: 20% of dabrafenib curves and 17% of the second docetaxel screen
+  genuinely come back up at the top dose, and almost none of the lapatinib or main docetaxel ones
+  do. That is a finding to explain in stage 4, which is what a flag is for.
+
+### Figures: the tested dose range is drawn on every IC50 plot
+
+`src/drc/plot.py` holds the house style and four figures (PNG and SVG in `results/figures/`).
+Three of them are about IC50 and they answer three different questions.
+
+| Figure | Question |
+| --- | --- |
+| `ic50_by_drug` | Where does each drug's IC50 distribution sit against the doses that were tested, and does an absolute IC50 exist at all? |
+| `ic50_waterfall` | Which cell lines are sensitive, and from which rank onwards is the answer extrapolated? |
+| `ic50_vs_auc` | Do the two metrics agree, and where does the IC50 stop carrying information? |
+| `qc_flags` | How often does each flag fire, per drug? |
+
+- **Every IC50 axis carries the tested dose range as a shaded band**, drawn per drug — the bands
+  differ by three orders of magnitude, so a band spanning the whole axis would claim doses a drug
+  never saw. A point outside its band is visibly an extrapolation; this is the one convention
+  that makes the censoring legible without reading the table.
+- **Colour is blue for "inside the tested doses" and grey for "extrapolated"**, and both groups
+  are named in a legend, so the distinction never rests on colour alone.
+- **The waterfall names the most sensitive lines that are *inside* the range.** Naming the lowest
+  points would name curves parked on the fitter's lower bound, which say nothing about potency.
+- **`ic50_vs_auc` is the figure that justifies the metric choice**: where the IC50 is a
+  measurement the two track each other, and where it is extrapolated the points fan out along
+  AUC ≈ 1. The curve is saying "no response"; the IC50 is reporting a position on a slope that
+  was never observed.
+
 ---
 
 ## Open questions for later stages
@@ -301,11 +439,17 @@ Recorded here so they are decided deliberately rather than by default.
   below the others, so raw AUC is not comparable across drugs, nor between the two docetaxel
   screens. The stage-5 drug-vs-drug comparison needs either a
   recomputed common range or an explicit restriction to within-drug comparisons.
-- **Absolute vs relative IC50.** With 3PL chosen for most curves and bottom often above 0.5, the
-  absolute IC50 frequently does not exist. It must be stored as censored ("> max dose"), not as a
-  number, and AUC should carry the statistics.
+- **Absolute vs relative IC50.** *Settled in stage 3*: both are reported, the absolute one with a
+  four-way `ic50_status`, and AUC carries the statistics. 67% of curves have no absolute IC50
+  inside the tested doses.
+- **`wide_ci` is declared but not yet measurable.** The flag exists in the schema and in the
+  figure; it fires only once stage 4 supplies bootstrap intervals. Until then an unknown width
+  leaves it false, and both the figure and this table say so, so an empty row is never read as
+  "no curve has a wide interval".
 - **Expected disagreement with Sanger.** GDSC fits a non-linear mixed-effects model
   (Vis et al. 2016) that borrows strength across cell lines, so its IC50s are shrunk toward the
   drug's typical curve. Per-curve fits will scatter more at the extremes, and most of the
   disagreement should fall on curves carrying `ic50_extrapolated` — a prediction stage 4 can test
-  rather than explain away after the fact.
+  rather than explain away after the fact. Stage 3 sharpens it: 16% of all curves carry a relative
+  IC50 that sits outside the tested doses while nothing about them is censored, and those are the
+  curves where a shrunk mixed-effects estimate and a free per-curve one must differ most.

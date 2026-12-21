@@ -1,17 +1,10 @@
 import numpy as np
 import pytest
+from conftest import DOSES, TRUE, simulate
 
 from drc import fit as fit_mod
 from drc.fit import fit_curve
 from drc.models import hill3, hill4, jac4
-
-DOSES = np.linspace(-2, 1, 7)
-TRUE = np.array([1.0, 0.1, -0.5, 1.5])
-
-
-def simulate(sd, params=TRUE, reps=4, seed=0):
-    x = np.repeat(DOSES, reps)
-    return x, hill4(x, *params) + np.random.default_rng(seed).normal(0, sd, len(x))
 
 
 def test_model_values():

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import least_squares
 
 from .models import hill4, jac4
@@ -135,3 +136,68 @@ def fit_curve(x, y, model: str = "auto", loss: str = "linear") -> Fit:
         return three
     four = fit_model(x, y, "4pl", loss)
     return four if four.aicc < three.aicc else three
+
+
+# --- many curves ------------------------------------------------------------------------------
+
+CURVE_KEYS = ("drug", "cell_line")
+# Carried through to the output table unchanged, one value per curve, when the input has them.
+PASSTHROUGH = ("drug_id", "model_id", "cosmic_id")
+
+
+def _one_curve(job):
+    """Fit one curve and summarise it. Runs in a worker process, so it takes and returns tuples."""
+    from .metrics import curve_metrics
+    from .qc import rebound
+
+    key, x, y, extra, model, loss = job
+    row = dict(zip(CURVE_KEYS, key, strict=True)) | extra
+    doses, means = dose_means(x, y)
+    row |= {
+        "n_wells": int(len(y)),
+        "n_doses": int(len(doses)),
+        "min_dose_mean": float(means.min()),
+        "rebound": rebound(doses, means),
+    }
+    try:
+        f = fit_curve(x, y, model, loss)
+    except Exception as exc:  # one unfittable curve must not stop the run
+        return row | {"converged": False, "error": f"{type(exc).__name__}: {exc}"}
+    return row | curve_metrics(f) | {"loss": loss, "error": None}
+
+
+def fit_many(
+    wells,
+    model: str = "auto",
+    loss: str = "linear",
+    keys=CURVE_KEYS,
+    workers: int | None = None,
+) -> pd.DataFrame:
+    """Fit every curve in a normalised well table; one row out per curve.
+
+    `wells` needs `conc_um`, `viability` and the `keys` columns. A curve that cannot be fitted at
+    all still gets a row, with `converged` false and the reason in `error`, so the output row
+    count is the curve count and nothing disappears silently.
+    """
+    keys = list(keys)
+    extra = [c for c in PASSTHROUGH if c in wells.columns]
+    jobs = []
+    for key, g in wells.groupby(keys, sort=True):
+        key = key if isinstance(key, tuple) else (key,)
+        once = {c: g[c].iloc[0] for c in extra if g[c].nunique() == 1}
+        jobs.append((
+            key,
+            np.log10(g.conc_um.to_numpy(float)),
+            g.viability.to_numpy(float),
+            once | {"n_plates": int(g.plate.nunique()) if "plate" in g else 1},
+            model,
+            loss,
+        ))
+    if workers == 1 or len(jobs) < 32:
+        rows = [_one_curve(j) for j in jobs]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            rows = list(pool.map(_one_curve, jobs, chunksize=16))
+    return pd.DataFrame(rows).sort_values(keys).reset_index(drop=True)
