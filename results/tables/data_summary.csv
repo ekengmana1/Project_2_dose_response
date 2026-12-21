@@ -1,0 +1,6 @@
+drug,wells,cell_lines,plates,min_dose_um,max_dose_um,median_wells_per_line,median_doses_per_line,median_plates_per_line
+Cisplatin,54600,760,5147,0.00390625,8.0,49.0,14.0,5.0
+Dabrafenib,12348,958,1446,0.009765625,10.0,7.0,7.0,1.0
+Docetaxel,34839,967,3687,1.220703125e-05,0.0125,28.0,7.0,3.0
+Lapatinib,28791,966,2675,0.009765625,10.0,21.0,7.0,2.0
+Nutlin-3a,27020,968,3488,0.00800421588053057,10.0,21.0,14.0,3.0
